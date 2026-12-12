@@ -3,6 +3,10 @@ FROM node:22-bookworm-slim AS deps
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json* ./
+# The `postinstall` hook runs `prisma generate`, so the schema must exist here.
+COPY prisma ./prisma
+# Prisma only needs a syntactically valid URL to generate the client.
+ENV DATABASE_URL="postgresql://build:build@localhost:5432/build"
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
 # ── builder ───────────────────────────────────────────────────
