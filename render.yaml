@@ -1,23 +1,40 @@
-# Render Blueprint — one Docker web service that also runs the worker.
-# 1. Create a free PostgreSQL (Neon) and Redis (Upstash) instance.
-# 2. Set DATABASE_URL, REDIS_URL, AUTH_SECRET, AI_PROVIDER/AI_API_KEY below.
-# 3. Deploy this repo as a Blueprint.
+# Render Blueprint — one web service (web + embedded worker) + managed Postgres.
+#
+# Deploy: https://render.com/deploy?repo=https://github.com/baishnvi/socialsync-ai
+#
+# Nothing to configure: the database is provisioned automatically, migrations
+# and the demo seed run on boot, and the worker runs inside the same container.
+# Redis is optional (REDIS_URL is empty -> built-in database scheduler).
+# Add AI_API_KEY only if you want live model calls instead of the demo model.
+
+databases:
+  - name: socialpilot-db
+    databaseName: socialpilot
+    user: socialpilot
+    plan: free
+    region: oregon
 
 services:
   - type: web
     name: socialpilot-ai
     runtime: docker
     plan: free
+    region: oregon
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
+        fromDatabase:
+          name: socialpilot-db
+          property: connectionString
       - key: AUTH_SECRET
         generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      # Optional Redis/BullMQ. Leave empty to use the database scheduler.
+      - key: REDIS_URL
+        value: ""
       - key: AI_PROVIDER
         value: auto
       - key: AI_API_KEY
@@ -30,7 +47,5 @@ services:
         value: "8000"
       - key: SEED_DATABASE
         value: "true"
-      - key: CRON_SECRET
-        sync: false
       - key: NEXT_PUBLIC_APP_NAME
         value: SocialPilot AI
