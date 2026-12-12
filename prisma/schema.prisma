@@ -1,0 +1,267 @@
+// SocialPilot AI — database schema
+// PostgreSQL + Prisma. Multi-tenant by workspace.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  REVIEWER
+  CREATOR
+}
+
+enum Platform {
+  FACEBOOK
+  INSTAGRAM
+}
+
+enum PostStatus {
+  DRAFT // being written, never published
+  PENDING_APPROVAL // waiting for a human reviewer
+  APPROVED // approved, not yet scheduled/queued
+  REJECTED // reviewer rejected it
+  SCHEDULED // approved + future publish date
+  QUEUED // handed to the background queue
+  PROCESSING // worker is talking to the provider
+  PUBLISHED // all platform jobs succeeded
+  PARTIALLY_PUBLISHED // some platforms succeeded, some failed
+  FAILED // all platform jobs failed
+  CANCELLED // withdrawn before publishing
+}
+
+enum JobStatus {
+  SCHEDULED
+  QUEUED
+  PROCESSING
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum ApprovalAction {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  EDITED
+  RESUBMITTED
+  SCHEDULED
+  PUBLISHING_STARTED
+  PUBLISHED
+  RETRY_REQUESTED
+  CANCELLED
+  REGENERATED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Tenancy
+// ─────────────────────────────────────────────────────────────
+
+model Workspace {
+  id                String   @id @default(cuid())
+  name              String
+  slug              String   @unique
+  industry          String   @default("")
+  description       String   @default("")
+  website           String   @default("")
+  targetAudience    String   @default("")
+  brandTone         String   @default("professional")
+  brandHashtags     String[] @default([])
+  bannedPhrases     String[] @default([])
+  timezone          String   @default("Asia/Kolkata")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  users User[]
+  posts Post[]
+
+  @@map("workspaces")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         Role     @default(OWNER)
+  avatarColor  String   @default("#8b5cf6") @map("avatar_color")
+  workspaceId  String   @map("workspace_id")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workspace     Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdPosts  Post[]          @relation("PostCreator")
+  approvedPosts Post[]          @relation("PostApprover")
+  events        ApprovalEvent[] @relation("EventActor")
+
+  @@index([workspaceId])
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Content
+// ─────────────────────────────────────────────────────────────
+
+model Post {
+  id               String     @id @default(cuid())
+  workspaceId      String     @map("workspace_id")
+  title            String
+  topic            String
+  audience         String
+  tone             String
+  platforms        Platform[]
+  caption          String     @db.Text
+  hashtags         String[]   @default([])
+  cta              String     @default("")
+  imagePrompt      String?    @map("image_prompt")
+  status           PostStatus @default(DRAFT)
+
+  // AI / quality metadata
+  aiProvider       String?    @map("ai_provider")
+  aiModel          String?    @map("ai_model")
+  qualityScore     Int?
+  qualityBreakdown Json?      @map("quality_breakdown")
+  compliance       Json?
+  generationMeta   Json?      @map("generation_meta")
+  tags             String[]   @default([])
+
+  // Approval trail (denormalised for fast reads — full trail in ApprovalEvent)
+  createdById      String?    @map("created_by_id")
+  approvedById     String?    @map("approved_by_id")
+  approvedAt       DateTime?  @map("approved_at")
+  rejectedReason   String?    @map("rejected_reason")
+
+  // Scheduling / publishing
+  scheduledFor     DateTime?  @map("scheduled_for")
+  publishedAt      DateTime?  @map("published_at")
+  lastError        String?    @map("last_error")
+  version          Int        @default(1)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?           @relation("PostCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy User?          @relation("PostApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  versions  PostVersion[]
+  events    ApprovalEvent[]
+  jobs      PublishJob[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, createdAt])
+  @@index([status, scheduledFor])
+  @@map("posts")
+}
+
+model PostVersion {
+  id        String   @id @default(cuid())
+  postId    String   @map("post_id")
+  version   Int
+  source    String // AI_GENERATION | AI_REGENERATE | MANUAL_EDIT | APPROVAL_EDIT | AUTO_FIX
+  title     String
+  caption   String   @db.Text
+  hashtags  String[] @default([])
+  cta       String   @default("")
+  editorId  String?  @map("editor_id")
+  note      String?
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, version])
+  @@index([postId, createdAt])
+  @@map("post_versions")
+}
+
+model ApprovalEvent {
+  id        String         @id @default(cuid())
+  postId    String         @map("post_id")
+  actorId   String?        @map("actor_id")
+  actorName String         @map("actor_name")
+  action    ApprovalAction
+  note      String?
+  metadata  Json?
+  createdAt DateTime       @default(now())
+
+  post  Post  @relation(fields: [postId], references: [id], onDelete: Cascade)
+  actor User? @relation("EventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([postId, createdAt])
+  @@map("approval_events")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Publishing jobs
+// ─────────────────────────────────────────────────────────────
+
+model PublishJob {
+  id               String     @id @default(cuid())
+  postId           String     @map("post_id")
+  platform         Platform
+  status           JobStatus  @default(SCHEDULED)
+  attempts         Int        @default(0)
+  maxAttempts      Int        @default(4) @map("max_attempts")
+  retryGeneration  Int        @default(0) @map("retry_generation")
+  idempotencyKey   String     @unique @map("idempotency_key")
+  bullJobId        String?    @map("bull_job_id")
+  provider         String     @default("mock")
+  providerRef      String?    @map("provider_ref")
+  providerUrl      String?    @map("provider_url")
+  simulateFailure  Boolean    @default(false) @map("simulate_failure")
+  scheduledFor     DateTime?  @map("scheduled_for")
+  nextRetryAt      DateTime?  @map("next_retry_at")
+  startedAt        DateTime?  @map("started_at")
+  processingAt     DateTime?  @map("processing_at")
+  finishedAt       DateTime?  @map("finished_at")
+  lastError        String?    @map("last_error")
+  lastErrorCode    String?    @map("last_error_code")
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  post Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  logs JobLog[]
+
+  @@unique([postId, platform])
+  @@index([status, nextRetryAt])
+  @@index([status, scheduledFor])
+  @@map("publish_jobs")
+}
+
+model JobLog {
+  id        String   @id @default(cuid())
+  jobId     String   @map("job_id")
+  attempt   Int
+  level     String   @default("info") // info | warn | error | success
+  message   String
+  detail    Json?
+  createdAt DateTime @default(now())
+
+  job PublishJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+  @@map("job_logs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Observability
+// ─────────────────────────────────────────────────────────────
+
+model SystemHeartbeat {
+  id          String    @id @default("singleton")
+  workerAt    DateTime? @map("worker_at")
+  sweepAt     DateTime? @map("sweep_at")
+  workerId    String?   @map("worker_id")
+  queueMode   String?   @map("queue_mode") // bullmq | database
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("system_heartbeats")
+}
