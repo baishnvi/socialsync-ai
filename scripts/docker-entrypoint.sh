@@ -33,20 +33,33 @@ case "$DATABASE_URL" in
 esac
 export DATABASE_URL
 
-echo "→ Applying database migrations…"
-attempt=1
-while [ "$attempt" -le 3 ]; do
-  if npx prisma migrate deploy; then
-    break
-  fi
-  if [ "$attempt" -eq 3 ]; then
-    echo "✖ Migrations failed after 3 attempts."
-    exit 1
-  fi
-  echo "… migration attempt $attempt failed, retrying in 5s"
-  attempt=$((attempt + 1))
-  sleep 5
-done
+# Advisory locks are held with a hard 10s timeout by Prisma. On platforms that
+# restart instances aggressively (or when several services share one database)
+# a lock left behind by a killed container makes every migration fail with
+# P1002. The lock only guards concurrent migrations, and this app owns its
+# schema, so it is safe to disable.
+export PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK=1
+
+echo "→ Checking database migration state…"
+if npx prisma migrate status > /tmp/migrate-status.log 2>&1; then
+  echo "✓ Schema is already up to date — skipping migrate deploy"
+else
+  echo "… pending migrations (or check failed):"
+  tail -n 12 /tmp/migrate-status.log | sed 's/^/    /'
+  attempt=1
+  while [ "$attempt" -le 4 ]; do
+    if npx prisma migrate deploy; then
+      break
+    fi
+    if [ "$attempt" -eq 4 ]; then
+      echo "✖ Migrations failed after 4 attempts."
+      exit 1
+    fi
+    echo "… migration attempt $attempt failed, retrying in 5s"
+    attempt=$((attempt + 1))
+    sleep 5
+  done
+fi
 
 # Seed when asked, or automatically on a brand-new database (no users yet) so
 # the live demo always has working credentials.
