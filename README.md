@@ -173,7 +173,13 @@ The **Auto-fix** action applies a deterministic, no-LLM repair: softens absolute
 - PostgreSQL 16+
 - Redis 7+ *(optional — the DB scheduler fallback works without it)*
 
-### Option A — Docker Compose (recommended)
+### Deploy to Render (one click)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/baishnvi/socialsync-ai)
+
+The blueprint provisions a managed PostgreSQL, applies migrations, seeds the demo workspace and runs web + worker in a single service. No environment variables are required — add `AI_API_KEY` only if you want live model calls instead of the built-in demo model.
+
+### Option A — Docker Compose (recommended for local)
 
 ```bash
 cp .env.example .env          # optional: set AUTH_SECRET / AI_API_KEY
