@@ -1,18 +1,11 @@
-# Render Blueprint — one web service (web + embedded worker) + managed Postgres.
+# Render Blueprint — web service (web + embedded worker).
 #
 # Deploy: https://render.com/deploy?repo=https://github.com/baishnvi/socialsync-ai
 #
-# Nothing to configure: the database is provisioned automatically, migrations
-# and the demo seed run on boot, and the worker runs inside the same container.
-# Redis is optional (REDIS_URL is empty -> built-in database scheduler).
-# Add AI_API_KEY only if you want live model calls instead of the demo model.
-
-databases:
-  - name: socialpilot-db
-    databaseName: socialpilot
-    user: socialpilot
-    plan: free
-    region: oregon
+# DATABASE_URL is provided by you during the sync (Neon/Supabase/Render Postgres).
+# Migrations and the demo seed run automatically on boot, and the worker runs
+# inside the same container. Redis is optional (empty -> database scheduler).
+# AI_API_KEY is optional: without it the deterministic demo model is used.
 
 services:
   - type: web
@@ -24,10 +17,9 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      # Paste a PostgreSQL connection string (Neon direct connection recommended).
       - key: DATABASE_URL
-        fromDatabase:
-          name: socialpilot-db
-          property: connectionString
+        sync: false
       - key: AUTH_SECRET
         generateValue: true
       - key: CRON_SECRET
@@ -38,7 +30,7 @@ services:
       - key: AI_PROVIDER
         value: auto
       - key: AI_API_KEY
-        sync: false
+        value: ""
       - key: AI_MODEL
         value: ""
       - key: MOCK_FAILURE_RATE
